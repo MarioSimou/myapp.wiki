@@ -1,0 +1,73 @@
+## Notes:
+- If the `HEROKU_API_KEY` environment variable is available, then `heroku container:login` won't require login credentials. To get a `HEROKU_API_KEY` run `heroku authorizations:create`. [link](https://dev.to/heroku/deploying-to-heroku-from-github-actions-29ej)
+- To access heroku registry use heroku cli or `echo "$HEROKU_API_KEY" | docker run --username=_ --password-stdin registry.heroku.com`
+- To build an image either use [github actions](https://github.com/marketplace/actions/build-and-push-docker-images) or [heroku.yml](https://devcenter.heroku.com/articles/build-docker-images-heroku-yml) file.
+- There are three available registies to be used for pushing an image:
+    - [docker hub](https://hub.docker.com/)
+    - heroku registry
+    - [AWS Elastic Container Registry](https://github.com/marketplace/actions/amazon-ecr-login-action-for-github-actions).
+
+
+```
+name: CI Merge To Master
+
+on:
+  push:
+    branches: [ master ]
+
+jobs:
+
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    steps:
+    - name: Set up Go 1.x
+      uses: actions/setup-go@v2
+      with:
+        go-version: ^1.13
+      id: go
+
+    - name: Check out code into the Go module directory
+      uses: actions/checkout@v2
+
+    - name: Install SSH key
+      uses: shimataro/ssh-key-action@v2
+      with:
+        key: ${{ secrets.SSH_PRV_KEY }}
+        name: id_rsa
+        known_hosts: ${{ secrets.KNOWN_HOSTS }}
+    
+    - name: Allowing SSH fetches
+      run: git config --global --add url."git@github.com:".insteadOf "https://github.com/"
+    
+    - name: Get dependencies
+      run: |
+        go get -v -t -d ./...
+        if [ -f Gopkg.toml ]; then
+            curl https://raw.githubusercontent.com/golang/dep/master/install.sh | sh
+            dep ensure
+        fi
+
+    - name: Test
+      run: go test -v ./...
+
+    - name: Publish image
+      uses: docker/build-push-action@v1
+      with:
+        username: _
+        password: ${{ secrets.REGISTRY_PASSWORD }}
+        registry: registry.heroku.com
+        repository: myapptest1go/web
+        tags: latest
+        build_args: APP=${{secrets.HEROKU_APP_NAME}},SSH_PRV_KEY=${{ secrets.SSH_PRV_KEY }}
+        path: .
+
+    - name: Releasing the app
+      env:
+        HEROKU_API_KEY: ${{secrets.REGISTRY_PASSWORD}}
+      run: sudo snap install --classic heroku
+           && heroku container:login
+           && heroku stack:set container -a ${{secrets.HEROKU_APP_NAME}}
+           && heroku container:release -a ${{secrets.HEROKU_APP_NAME}} web
+           && heroku ps:scale web=1 -a ${{secrets.HEROKU_APP_NAME}}
+```
